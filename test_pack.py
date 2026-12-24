@@ -18,14 +18,37 @@ class PackTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.out = Path(folder.name) / "failure.zip"
 
-    def cli(self, *extra, status=0):
+    def cli(self, *extra, status=0, log=SAMPLE / "test.log"):
         result = subprocess.run([
             sys.executable, ROOT / "mobile_bug_pack.py",
-            "--media", SAMPLE / "failure.png", "--log", SAMPLE / "test.log",
+            "--media", SAMPLE / "failure.png", "--log", log,
             "--replay", SAMPLE / "replay.md", "--device", "Mock API 35",
             "--test", "CheckoutTest.confirmOrder", "--output", self.out, *extra
         ], capture_output=True, text=True)
         self.assertEqual(result.returncode, status, result.stderr)
+
+    def test_optimized_smoke_verifier_checks_selected_api(self):
+        folder = self.out.parent
+        capture = folder / "capture"
+        capture.mkdir()
+        (capture / "screen.png").write_bytes((SAMPLE / "failure.png").read_bytes())
+        (capture / "replay.md").write_bytes((SAMPLE / "replay.md").read_bytes())
+        log = capture / "test.log"
+        log.write_bytes(b"I/DroidDossier: capture complete\n")
+        self.out = folder / "smoke.zip"
+        self.cli("--device", "Emulator API 34", "--test", "BootSmoke", log=log)
+
+        def verify(api):
+            return subprocess.run(
+                [sys.executable, "-O", ROOT / ".github/verify_smoke.py", api],
+                cwd=folder, capture_output=True, text=True, timeout=10)
+
+        match = verify("34")
+        self.assertEqual(match.returncode, 0, match.stderr)
+        mismatch = verify("30")
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertIn("Expected BootSmoke metadata for API 30", mismatch.stderr)
+        self.assertNotIn("verified", mismatch.stdout)
 
     def test_sample(self):
         self.cli()

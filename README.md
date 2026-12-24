@@ -34,11 +34,12 @@ Replace the sample paths and labels. Use one PNG, JPEG, MP4 or WebM and repeat `
 Only run these commands if you choose to capture your own authorized test emulator. Install Android SDK Platform Tools, start an isolated emulator with synthetic data and no accounts, and pause on the failure. From the project root, use a POSIX shell. Choose the serial of an emulator listed as `device`. Stop if the target is offline or unauthorized. Use a fresh capture directory for each failure.
 
 ```sh
+unset ADB_SERVER_SOCKET ANDROID_ADB_SERVER_ADDRESS
 adb devices -l
 python3 capture.py emulator-5554  # replace with your local emulator serial
 ```
 
-The helper accepts only an explicit `emulator-<port>` serial. Unset `ADB_SERVER_SOCKET` and `ANDROID_ADB_SERVER_ADDRESS` first so adb uses the local server. The helper checks adb state, boot completion and API level before requesting a screenshot. Each adb call times out after 20 seconds. If a check fails, follow the printed hint and retry. Move any previous capture directory first.
+The helper accepts only an explicit `emulator-<port>` serial. The first command clears server overrides in this shell before discovery. The helper checks adb state, boot completion and API level before requesting a screenshot. Each adb call times out after 20 seconds. If a check fails, follow the printed hint and retry. Move any previous capture directory outside the repository first. Renaming it inside the repository can expose captures to Git.
 
 Continue only after success. Open capture/screen.png and check the complete image, including the status bar. Save a redacted failure excerpt from your test runner as capture/test.log and write capture/replay.md. Skip unrelated device logs. Run this from the same project root after replacing the example test name.
 

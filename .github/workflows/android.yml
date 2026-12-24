@@ -71,23 +71,8 @@ jobs:
           python3 capture.py "$serial"
           adb -s "$serial" shell log -t DroidDossier "capture complete"
           adb -s "$serial" logcat -d -v tag -s DroidDossier:I > capture/test.log
-          grep -q 'capture complete' capture/test.log
           printf '%s\n' "Boot a fresh API $API_LEVEL AOSP x86_64 emulator and capture the first screen after boot." > capture/replay.md
           python3 mobile_bug_pack.py --media capture/screen.png --log capture/test.log \
             --device "$(cat capture/device.txt)" --test BootSmoke \
             --replay capture/replay.md --output smoke.zip
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-          from zipfile import ZipFile
-
-          api = os.environ["API_LEVEL"]
-          with ZipFile("smoke.zip") as bundle:
-              assert bundle.testzip() is None
-              assert bundle.namelist() == ["metadata.json", "media/failure.png", "logs/1.log", "replay.md"]
-              assert json.loads(bundle.read("metadata.json")) == {"device": f"Emulator API {api}", "test": "BootSmoke"}
-              for member, name in [("media/failure.png", "screen.png"), ("logs/1.log", "test.log"), ("replay.md", "replay.md")]:
-                  assert bundle.read(member) == (Path("capture") / name).read_bytes()
-              print(f"API {api} verified, marker found, PNG bytes:", len(bundle.read("media/failure.png")))
-          PY
+          python3 .github/verify_smoke.py "$API_LEVEL"
