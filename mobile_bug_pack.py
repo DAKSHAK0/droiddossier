@@ -119,7 +119,8 @@ def verify(path):
     print(f"Verified {count} entries in {path}")
 
 
-def pack(args):
+def plan(args):
+    """Build the ordered inventory from file attributes and bounded CLI metadata."""
     suffix = args.media.suffix.lower()
     if suffix not in MEDIA:
         raise ValueError("expected PNG, JPEG, MP4 or WebM media")
@@ -130,23 +131,48 @@ def pack(args):
         files[f"logs/{index}.log"] = log
     files["replay.md"] = args.replay
 
-    for path in files.values():
-        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
-            raise ValueError(f"expected a nonempty regular file: {path}")
-    if args.replay.stat().st_size > MAX_REPLAY:
-        raise ValueError("replay exceeds 1 MiB")
     metadata = {"device": args.device.strip(), "test": args.test.strip()}
     if not all(metadata.values()):
         raise ValueError("device and test must be nonblank")
-    if args.output.suffix.lower() != ".zip":
+    if args.output and args.output.suffix.lower() != ".zip":
         raise ValueError("output must end in .zip")
 
+    if sum(map(len, metadata.values())) > MAX_METADATA:
+        raise ValueError("metadata exceeds 64 KiB")
     encoded = (json.dumps(metadata, indent=2) + "\n").encode("utf-8")
     if len(encoded) > MAX_METADATA:
         raise ValueError("metadata exceeds 64 KiB")
-    # Reject obviously oversized payloads before copying. The final check includes ZIP overhead.
-    if len(encoded) + sum(path.stat().st_size for path in files.values()) > MAX_ARCHIVE:
-        raise ValueError("archive exceeds 1 GiB")
+    sizes = {"metadata.json": len(encoded)}
+    for name, path in files.items():
+        try:
+            info = path.lstat()
+        except OSError:
+            raise ValueError(f"cannot inspect input for {name}") from None
+        if not stat.S_ISREG(info.st_mode) or not info.st_size:
+            raise ValueError(f"expected a nonempty regular file for {name}")
+        sizes[name] = info.st_size
+    if sizes["replay.md"] > MAX_REPLAY:
+        raise ValueError("replay exceeds 1 MiB")
+
+    # The stored ZIP has ASCII names, no extras or comments and no ZIP64 records.
+    directory = sum(46 + len(name) for name in sizes)
+    if directory > MAX_DIRECTORY:
+        raise ValueError("ZIP directory exceeds 64 KiB")
+    total = 22 + directory + sum(30 + len(name) + size for name, size in sizes.items())
+    if total > MAX_ARCHIVE:
+        raise ValueError("archive exceeds 1 GiB including ZIP headers")
+    return files, encoded, sizes, total
+
+
+def pack(args):
+    files, encoded, sizes, total = plan(args)
+    if args.dry_run:
+        roles = ["--device + --test", "--media",
+                 *(f"--log #{i}" for i in range(1, len(args.log) + 1)), "--replay"]
+        for role, (name, size) in zip(roles, sizes.items(), strict=True):
+            print(f"{role} -> {name} ({size} bytes)")
+        print(f"Dry run: {len(sizes)} entries, {total} ZIP bytes. No input contents read or ZIP written.")
+        return
 
     # Stage on the destination filesystem. Linking fails if the name exists.
     with tempfile.TemporaryDirectory(dir=args.output.parent) as folder:
@@ -155,12 +181,18 @@ def pack(args):
             archive.writestr(zipfile.ZipInfo("metadata.json"), encoded)
             for name, path in files.items():
                 info = zipfile.ZipInfo(name)
-                info.file_size = path.stat().st_size
+                info.file_size = sizes[name]
                 with path.open("rb") as source, archive.open(info, "w") as target:
                     shutil.copyfileobj(source, target)
         count = check_bundle(staged)
         os.link(staged, args.output)
     print(f"Verified {count} entries in {args.output}")
+
+
+class PreviewParser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse may echo private tokens from malformed arguments.
+        super().error("invalid preview arguments, use --dry-run instead of --output (see --help)")
 
 
 def main():
@@ -176,7 +208,10 @@ def main():
             parser.error(str(exc) or "invalid ZIP")
         return
 
-    parser = argparse.ArgumentParser(
+    preview = any(arg.split("=", 1)[0] == "--dry-run" for arg in sys.argv[1:])
+    parser_class = PreviewParser if preview else argparse.ArgumentParser
+    parser = parser_class(
+        allow_abbrev=False,
         description=__doc__, epilog="To check a received ZIP, run %(prog)s verify BUNDLE.zip")
     parser.add_argument("--media", required=True, type=Path, help="PNG, JPEG, MP4 or WebM")
     parser.add_argument("--log", required=True, type=Path, action="append",
@@ -184,11 +219,16 @@ def main():
     parser.add_argument("--device", required=True, help="model and Android API level")
     parser.add_argument("--test", required=True, help="failing test identifier")
     parser.add_argument("--replay", required=True, type=Path, help="UTF-8 replay steps")
-    parser.add_argument("--output", required=True, type=Path, help="new ZIP path")
+    destination = parser.add_mutually_exclusive_group(required=True)
+    destination.add_argument("--output", type=Path, help="new ZIP path")
+    destination.add_argument("--dry-run", action="store_true",
+                             help="show planned entries and sizes without opening input files")
     args = parser.parse_args()
     try:
         pack(args)
     except (OSError, ValueError, zipfile.BadZipFile, zipfile.LargeZipFile) as exc:
+        if args.dry_run:
+            parser.exit(2, f"preview error: {exc}\n")
         parser.error(str(exc))
 
 

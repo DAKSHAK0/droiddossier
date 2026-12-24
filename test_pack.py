@@ -107,19 +107,18 @@ class PackTests(unittest.TestCase):
                 "MAX_METADATA": archive.getinfo("metadata.json").file_size,
                 "MAX_REPLAY": archive.getinfo("replay.md").file_size,
             }
-        # Lower one limit at a time. The archive case fits every payload byte
-        # and fails only when the staged ZIP's headers are counted too.
+        # The archive case fits every payload byte but exceeds the cap with headers.
         for limit, value in limits.items():
             with (
                 self.subTest(limit=limit),
                 patch.object(mbp, limit, value - 1),
-                patch.object(sys, "argv", argv),
                 contextlib.redirect_stdout(io.StringIO()) as out,
                 contextlib.redirect_stderr(io.StringIO()) as err,
             ):
-                with self.assertRaises(SystemExit) as failure:
-                    mbp.main()
-                self.assertEqual(failure.exception.code, 2)
+                for command in (argv, [*argv[:-2], "--dry-run"]):
+                    with patch.object(sys, "argv", command), self.assertRaises(SystemExit) as failure:
+                        mbp.main()
+                    self.assertEqual(failure.exception.code, 2)
                 self.assertIn("error:", err.getvalue())
                 self.assertEqual(out.getvalue(), "")
                 self.assertEqual(list(self.out.parent.iterdir()), [])

@@ -25,6 +25,19 @@ Expect `Verified 4 entries in failure.zip` twice, then a listing of these files.
 
 The sample is synthetic. No Android app is included. Run `python3 -m unittest -v` for the offline tests.
 
+## Preview before packing
+
+Replace `--output failure.zip` with `--dry-run` to list exactly which archive entries would be created and how many bytes they would use.
+
+```sh
+python3 mobile_bug_pack.py --dry-run --media sample/failure.png --log sample/test.log \
+  --device "Mock API 35" --test CheckoutTest.confirmOrder --replay sample/replay.md
+```
+
+The preview maps each flag to its archive name, numbering logs in argument order. It reports sizes including ZIP overhead without printing source paths, device or test values, or file contents. Avoid secrets in command arguments because your shell may record them.
+
+The preview uses file attributes and the encoded metadata size. It checks layout and size limits without opening inputs or creating an archive. It cannot check readability, replay text, disk space or subsequent file changes. Review and redact the actual inputs before packing.
+
 ## Verify a received bundle
 
 Run `python3 mobile_bug_pack.py verify failure.zip` with Python 3.10+ and the received ZIP. No phone, adb or original inputs are needed. The command reads the ZIP in place without extracting files or executing replay instructions. Exit 0 means the ordered file names, local headers, CRCs, device and test strings, and nonblank UTF-8 replay passed. Invalid or unsupported bundles exit 2.
