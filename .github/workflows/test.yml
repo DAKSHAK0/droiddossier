@@ -16,3 +16,27 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python3 -m unittest -v
+
+  windows-quickstart:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Pack and verify synthetic files with spaces in their paths
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Path "Bug report"
+          Copy-Item sample/failure.png "Bug report/failure screen.png"
+          Copy-Item sample/test.log "Bug report/test output.log"
+          Copy-Item sample/replay.md "Bug report/replay steps.md"
+          python mobile_bug_pack.py --media "Bug report/failure screen.png" --log "Bug report/test output.log" `
+            --device "Mock API 35" --test CheckoutTest.confirmOrder `
+            --replay "Bug report/replay steps.md" --output "Bug report/failure bundle.zip"
+          python mobile_bug_pack.py verify "Bug report/failure bundle.zip"
+          python -m zipfile -l "Bug report/failure bundle.zip"

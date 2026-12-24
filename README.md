@@ -4,7 +4,7 @@ Collect one Android test failure into a local ZIP. Start with an existing screen
 
 ## Quickstart
 
-Use Python 3.10+ on Linux or macOS with a local filesystem supporting hard links. No pip dependencies. From the extracted project directory, run once with a fresh output name.
+Use Python 3.10+ on Linux or macOS with a local filesystem supporting hard links. For offline packing and verification on Windows, use Python 3.13 on NTFS. In PowerShell, replace `python3` with `python` and enter the pack command on one line without the trailing backslashes. No pip dependencies. From the extracted project directory, run once with a fresh output name.
 
 ```sh
 python3 mobile_bug_pack.py --media sample/failure.png --log sample/test.log \
