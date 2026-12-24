@@ -1,6 +1,6 @@
 # Mobile Bug Pack
 
-Collect one Android test failure into a local ZIP. Start with an existing screenshot or recording, the relevant logs and a short manual replay recipe. The CLI never connects to a device, runs the recipe or sends files anywhere.
+Collect one Android test failure into a local ZIP. Start with an existing screenshot or recording, the relevant logs and a short manual replay recipe. The offline packer never connects to a device, runs the recipe or sends files anywhere.
 
 ## Quickstart
 
@@ -35,24 +35,10 @@ Only run these commands if you choose to capture your own authorized test emulat
 
 ```sh
 adb devices -l
-serial=emulator-5554  # replace with your emulator serial
-capture_failure() (
-  set -eu
-  umask 077
-  mkdir capture
-  cd capture
-  test "$(adb -s "$serial" get-state)" = device
-  api=$(adb -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')
-  case "$api" in ''|*[!0-9]*) echo "Missing API level" >&2; exit 1 ;; esac
-  adb -s "$serial" exec-out screencap -p > screen.png
-  python3 -c 'from pathlib import Path
-with Path("screen.png").open("rb") as f:
-    if f.read(8) != b"\x89PNG\r\n\x1a\n":
-        raise SystemExit("Invalid screenshot header")'
-  printf 'Emulator API %s\n' "$api" > device.txt
-)
-capture_failure
+python3 capture.py emulator-5554  # replace with your local emulator serial
 ```
+
+The helper accepts only an explicit `emulator-<port>` serial. It checks adb state, boot completion and API level before requesting a screenshot. Each adb call times out after 20 seconds. If a check fails, follow the printed hint and retry. Move any previous capture directory first.
 
 Continue only after success. Open capture/screen.png and check the complete image, including the status bar. Save a redacted failure excerpt from your test runner as capture/test.log and write capture/replay.md. Skip unrelated device logs. Run this from the same project root after replacing the example test name.
 
@@ -63,7 +49,7 @@ python3 mobile_bug_pack.py --media capture/screen.png --log capture/test.log \
 python3 -m zipfile -t checkout.zip
 ```
 
-The capture directory is intentionally excluded from Git. The screenshot header check alone cannot detect a truncated image.
+The capture directory is intentionally excluded from Git. The helper checks PNG signature and end marker only. Always inspect the image.
 
 ## Boundaries
 
