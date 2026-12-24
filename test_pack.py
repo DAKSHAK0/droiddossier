@@ -1,12 +1,15 @@
+import contextlib
+import io
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
-from mobile_bug_pack import validate
+import mobile_bug_pack as mbp
 
 ROOT = Path(__file__).resolve().parent
 SAMPLE = ROOT / "sample"
@@ -89,6 +92,56 @@ class PackTests(unittest.TestCase):
             self.assertEqual(archive.read("media/failure.mp4"), media.read_bytes())
             self.assertEqual(archive.read("logs/2.log"), (SAMPLE / "test.log").read_bytes())
 
+    def test_sender_limits(self):
+        self.cli()
+        original = self.out.read_bytes()
+        self.out.unlink()
+        argv = ["mobile_bug_pack.py", "--media", str(SAMPLE / "failure.png"),
+                "--log", str(SAMPLE / "test.log"), "--replay", str(SAMPLE / "replay.md"),
+                "--device", "Mock API 35", "--test", "CheckoutTest.confirmOrder",
+                "--output", str(self.out)]
+        with zipfile.ZipFile(io.BytesIO(original)) as archive:
+            limits = {
+                "MAX_ARCHIVE": len(original),
+                "MAX_DIRECTORY": len(original) - 22 - archive.start_dir,
+                "MAX_METADATA": archive.getinfo("metadata.json").file_size,
+                "MAX_REPLAY": archive.getinfo("replay.md").file_size,
+            }
+        # Lower one limit at a time. The archive case fits every payload byte
+        # and fails only when the staged ZIP's headers are counted too.
+        for limit, value in limits.items():
+            with (
+                self.subTest(limit=limit),
+                patch.object(mbp, limit, value - 1),
+                patch.object(sys, "argv", argv),
+                contextlib.redirect_stdout(io.StringIO()) as out,
+                contextlib.redirect_stderr(io.StringIO()) as err,
+            ):
+                with self.assertRaises(SystemExit) as failure:
+                    mbp.main()
+                self.assertEqual(failure.exception.code, 2)
+                self.assertIn("error:", err.getvalue())
+                self.assertEqual(out.getvalue(), "")
+                self.assertEqual(list(self.out.parent.iterdir()), [])
+
+        with (
+            patch.multiple(mbp, **limits),
+            patch.object(sys, "argv", argv),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            mbp.main()
+            mbp.verify(self.out)
+            self.assertEqual(self.out.read_bytes(), original)
+            self.assertEqual(out.getvalue().count("Verified"), 2)
+
+    def test_log_count_boundary(self):
+        extra = ["--log", SAMPLE / "test.log"]
+        self.cli(*(extra * 253), status=2)
+        self.assertEqual(list(self.out.parent.iterdir()), [])
+        self.cli(*(extra * 252))
+        with zipfile.ZipFile(self.out) as archive:
+            self.assertEqual(len(archive.infolist()), 256)
+
     def test_existing_output(self):
         self.out.write_bytes(b"keep")
         self.cli(status=2)
@@ -106,14 +159,15 @@ class PackTests(unittest.TestCase):
     def test_unsafe_members(self):
         for name in ["../escape", "/absolute", r"C:\drive", r"..\escape"]:
             with zipfile.ZipFile(self.out, "w") as archive:
-                archive.writestr(name, "data")
-            with self.assertRaises(ValueError):
-                validate(self.out, ["metadata.json"])
+                for entry in ["metadata.json", "media/failure.png", name, "replay.md"]:
+                    archive.writestr(entry, "data")
+            with self.assertRaisesRegex(ValueError, "numbered logs"):
+                mbp.check_bundle(self.out)
 
     def test_corrupt_member(self):
         self.cli()
         data = self.out.read_bytes()
         self.assertIn(b"MOCK", data)
         self.out.write_bytes(data.replace(b"MOCK", b"FAIL"))
-        with self.assertRaisesRegex(ValueError, "CRC"):
-            validate(self.out, ["metadata.json", "media/failure.png", "logs/1.log", "replay.md"])
+        with self.assertRaisesRegex(zipfile.BadZipFile, "CRC"):
+            mbp.check_bundle(self.out)

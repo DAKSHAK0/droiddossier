@@ -29,7 +29,7 @@ The sample is synthetic. No Android app is included. Run `python3 -m unittest -v
 
 Run `python3 mobile_bug_pack.py verify failure.zip` with Python 3.10+ and the received ZIP. No phone, adb or original inputs are needed. The command reads the ZIP in place without extracting files or executing replay instructions. Exit 0 means the ordered file names, local headers, CRCs, device and test strings, and nonblank UTF-8 replay passed. Invalid or unsupported bundles exit 2.
 
-The recipient check accepts the packer's uncompressed layout with 1–253 numbered logs. Its limits are 1 GiB for the ZIP, 64 KiB each for the central directory and metadata, and 1 MiB for replay text. ZIP64, encryption, archive comments and split archives are unsupported. The packer's own check covers paths and CRCs and can accept larger bundles. Run the recipient check before sharing.
+Packing and verification share the same limits. Include 1–253 numbered logs and allow at most 1 GiB for the complete ZIP including headers, 64 KiB each for the central directory and serialized JSON metadata, and 1 MiB for the replay file. ZIP64, encryption, archive comments and split archives are unsupported. The packer verifies the staged ZIP before publishing it. If validation fails, it exits with code 2 and leaves the destination untouched.
 
 Verification cannot establish who created a bundle, whether a test ran on a device, or whether media and logs are safe to open.
 
