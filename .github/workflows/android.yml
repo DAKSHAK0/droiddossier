@@ -1,0 +1,68 @@
+name: Android emulator smoke
+on:
+  workflow_dispatch:
+  push:
+    branches: [smoke/android]
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Prepare disposable Android 30 emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          # Limit device access to the current user on this ephemeral VM.
+          if [[ ! -w /dev/kvm ]]; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+          image='system-images;android-30;default;x86_64'
+          sdkmanager --install "emulator" "$image" </dev/null
+          avdmanager create avd -n smoke -k "$image" <<< no
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+      - name: Boot, capture and verify the bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/emulator/emulator" -avd smoke -port 5554 -accel on \
+            -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader \
+            -camera-back none -camera-front none >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          adb start-server
+          serial=emulator-5554
+          deadline=$((SECONDS + 300))
+          until [[ "$(timeout 10 adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; do
+            kill -0 "$pid" || { echo 'Emulator exited before boot'; exit 1; }
+            (( SECONDS < deadline )) || { echo 'Boot timed out'; exit 1; }
+            sleep 3
+          done
+          python3 capture.py "$serial"
+          adb -s "$serial" shell log -t DroidDossier "capture complete"
+          adb -s "$serial" logcat -d -v tag -s DroidDossier:I > capture/test.log
+          grep -q 'capture complete' capture/test.log
+          printf '%s\n' 'Boot a fresh Android 30 AOSP x86_64 emulator and capture the first screen after boot.' > capture/replay.md
+          python3 mobile_bug_pack.py --media capture/screen.png --log capture/test.log \
+            --device "$(cat capture/device.txt)" --test BootSmoke \
+            --replay capture/replay.md --output smoke.zip
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          with ZipFile("smoke.zip") as bundle:
+              assert bundle.testzip() is None
+              assert bundle.namelist() == ["metadata.json", "media/failure.png", "logs/1.log", "replay.md"]
+              assert json.loads(bundle.read("metadata.json")) == {"device": "Emulator API 30", "test": "BootSmoke"}
+              for member, name in [("media/failure.png", "screen.png"), ("logs/1.log", "test.log"), ("replay.md", "replay.md")]:
+                  assert bundle.read(member) == (Path("capture") / name).read_bytes()
+              print("API 30 verified, marker found, PNG bytes:", len(bundle.read("media/failure.png")))
+          PY
