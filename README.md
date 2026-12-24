@@ -44,10 +44,12 @@ The preview uses file attributes and the encoded metadata size. It checks layout
 
 Use [Android bugreport](https://developer.android.com/studio/debug/bug-report) when you need broader diagnostics such as system service state, error logs and system messages. DroidDossier packs only the files and labels you select. It does not collect those diagnostics automatically.
 
-Try this before-and-after demo in a POSIX shell from the project root. Both logs are synthetic. The background sync log is accidentally selected twice, at positions 1 and 3. The failed assertion is at position 2.
+Try this before-and-after demo in a POSIX shell from the project root with a fresh output name. If `focused.zip` already exists, choose another name in the first line inside the subshell. Both logs are synthetic. The background sync log is accidentally selected twice, at positions 1 and 3. The failed assertion is at position 2.
 
 ```sh
 (
+bundle=focused.zip
+set -e
 set -- --media sample/failure.png --log sample/context.log --log sample/test.log \
   --log sample/context.log \
   --device "Mock API 35" --test CheckoutTest.confirmOrder --replay sample/replay.md
@@ -59,12 +61,12 @@ python3 mobile_bug_pack.py "$@" --disclosure
 # Exclude both occurrences and check the selection before packing.
 set -- "$@" --omit-log 3
 python3 mobile_bug_pack.py "$@" --disclosure
-python3 mobile_bug_pack.py "$@" --output focused.zip
-python3 mobile_bug_pack.py report focused.zip
+python3 mobile_bug_pack.py "$@" --output "$bundle"
+python3 mobile_bug_pack.py report "$bundle"
 )
 ```
 
-The first warning says `Duplicate log path #1, #3. Still included: #3.` The second says `Still included: none.` for that pair and maps log #2 to `logs/1.log`. The final report should show one log and four entries. Repeat `--omit-log N` for additional exclusions. Positions start at 1 in the original argument order. Keep at least one log. The same selection applies to `--dry-run` and packing. The CLI saves no choices.
+The first warning says `Duplicate log path #1, #3. Still included: #3.` The second says `Still included: none.` for that pair and maps log #2 to `logs/1.log`. The final report should show one log and four entries. If a preview or packing fails, the demo stops before reporting on any existing ZIP. Repeat `--omit-log N` for additional exclusions. Positions start at 1 in the original argument order. Keep at least one log. The same selection applies to `--dry-run` and packing. The CLI saves no choices.
 
 The disclosure view prints only roles, numbered positions, generated entry names and selection rules. It omits sizes, source paths, labels and file contents. It does **not** scan or redact data. Review retained labels, screenshots, logs and replay text before sharing.
 
