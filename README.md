@@ -66,7 +66,9 @@ python3 mobile_bug_pack.py report focused.zip
 
 The first warning says `Duplicate log path #1, #3. Still included: #3.` The second says `Still included: none.` for that pair and maps log #2 to `logs/1.log`. The final report should show one log and four entries. Repeat `--omit-log N` for additional exclusions. Positions start at 1 in the original argument order. Keep at least one log. The same selection applies to `--dry-run` and packing. The CLI saves no choices.
 
-The disclosure view prints only roles, numbered positions, generated entry names and selection rules. It omits sizes, source paths, labels and file contents. It does **not** scan or redact data. Duplicate warnings compare paths relative to the working directory without resolving links or comparing file contents. They can miss aliases and copies. No entries are removed automatically. Review retained labels, screenshots, logs and replay text before sharing.
+The disclosure view prints only roles, numbered positions, generated entry names and selection rules. It omits sizes, source paths, labels and file contents. It does **not** scan or redact data. Review retained labels, screenshots, logs and replay text before sharing.
+
+A `Possible duplicate` warning means paths such as `sample/context.log` and `sample/../sample/context.log` match after simplifying `..`. This comparison never follows links or reads file contents. A symlink can make those paths refer to different files. Other aliases, hard links and copies can go undetected. Only explicit exclusions change the bundle.
 
 ## Verify a received bundle
 

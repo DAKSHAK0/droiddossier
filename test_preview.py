@@ -94,6 +94,32 @@ class PreviewTests(unittest.TestCase):
                     logs = [archive.read(n) for n in archive.namelist() if n.startswith("logs/")]
                     self.assertEqual(logs, [path.read_bytes() for path in kept])
 
+    def test_parent_alias_warning_preserves_selection(self):
+        (self.root / "PRIVATE subdir").mkdir()
+        self.args.extend(["--log", "PRIVATE subdir/../PRIVATE first.log"])
+        for omit, kept in [(["--omit-log", "1"], "#3"),
+                           (["--omit-log", "1", "--omit-log", "3"], "none")]:
+            with self.subTest(kept=kept):
+                view = self.preview(*omit, mode="--disclosure")
+                self.assertIn(f"Possible duplicate log path #1, #3. Still included: {kept}.", view)
+        output = self.root / "result.zip"
+        subprocess.run([*self.args, "--omit-log", "1", "--output", output],
+                       cwd=self.root, check=True, capture_output=True, timeout=10)
+        with zipfile.ZipFile(output) as archive:
+            self.assertEqual(archive.read("logs/2.log"), b"PRIVATE content first.log")
+
+    def test_alias_comparison_never_resolves_paths(self):
+        paths = [Path("PRIVATE.log"), Path("missing/../PRIVATE.log")]
+        with (
+            patch.object(Path, "resolve", side_effect=AssertionError("resolved a link")),
+            patch.object(Path, "stat", side_effect=AssertionError("inspected a file")),
+            patch.object(Path, "open", side_effect=AssertionError("opened a file")),
+            redirect_stdout(StringIO()) as out,
+        ):
+            mbp.warn_duplicate_logs(paths, {2})
+        self.assertIn("Possible duplicate log path #1, #2. Still included: #1.", out.getvalue())
+        self.assertNotIn("PRIVATE", out.getvalue())
+
     def test_fully_excluded_duplicate_needs_no_file(self):
         self.args.extend(["--log", "PRIVATE missing.log"] * 2)
         view = self.preview("--omit-log", "3", "--omit-log", "4", mode="--disclosure")

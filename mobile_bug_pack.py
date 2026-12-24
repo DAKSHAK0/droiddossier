@@ -204,13 +204,17 @@ def warn_duplicate_logs(logs, excluded):
     groups = {}
     cwd = Path.cwd()
     for index, path in enumerate(logs, 1):
-        groups.setdefault(cwd / path, []).append(index)
+        # Collapse ".." only in the warning key. Symlinks can change its meaning.
+        key = Path(os.path.normpath(cwd / path))
+        groups.setdefault(key, []).append(index)
     for indices in groups.values():
         if len(indices) < 2:
             continue
         positions = ", ".join(f"#{i}" for i in indices)
         kept = ", ".join(f"#{i}" for i in indices if i not in excluded)
-        print(f"Warning: Duplicate log path {positions}. Still included: {kept or 'none'}.")
+        spellings = {cwd / logs[i - 1] for i in indices}
+        label = "Possible duplicate" if len(spellings) > 1 else "Duplicate"
+        print(f"Warning: {label} log path {positions}. Still included: {kept or 'none'}.")
         if kept:
             print("  Use --omit-log N for each unwanted position. Keep at least one log.")
 
