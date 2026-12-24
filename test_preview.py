@@ -73,6 +73,32 @@ class PreviewTests(unittest.TestCase):
             self.assertEqual(archive.read("logs/2.log"), fourth.read_bytes())
         self.assertNotIn(b"PRIVATE content first.log", output.read_bytes())
 
+    def test_duplicate_log_disclosure_matches_packed_occurrences(self):
+        first = self.root / "PRIVATE first.log"
+        self.args.extend(["--log", "./PRIVATE first.log"])
+        for label, omitted, expected, kept in [
+            ("both", [], "#1, #3", [first, self.root / "PRIVATE second.log", first]),
+            ("partial", ["--omit-log", "1"], "#3", [self.root / "PRIVATE second.log", first]),
+            ("neither", ["--omit-log", "1", "--omit-log", "3"], "none",
+             [self.root / "PRIVATE second.log"]),
+        ]:
+            with self.subTest(label=label):
+                view = self.preview(*omitted, mode="--disclosure")
+                self.assertIn(f"Duplicate log path #1, #3. Still included: {expected}.", view)
+                self.assertIn("No content inspection or redaction", view)
+                self.assertNotIn("Duplicate", self.preview(*omitted))
+                output = self.root / f"{label}.zip"
+                subprocess.run([*self.args, *omitted, "--output", output], cwd=self.root,
+                               check=True, capture_output=True, timeout=10)
+                with zipfile.ZipFile(output) as archive:
+                    logs = [archive.read(n) for n in archive.namelist() if n.startswith("logs/")]
+                    self.assertEqual(logs, [path.read_bytes() for path in kept])
+
+    def test_fully_excluded_duplicate_needs_no_file(self):
+        self.args.extend(["--log", "PRIVATE missing.log"] * 2)
+        view = self.preview("--omit-log", "3", "--omit-log", "4", mode="--disclosure")
+        self.assertIn("Duplicate log path #3, #4. Still included: none.", view)
+
     def test_invalid_omissions_never_publish(self):
         output = self.root / "PRIVATE.zip"
         for options in [("0",), ("3",), ("-1",), ("1", "--omit-log", "2")]:

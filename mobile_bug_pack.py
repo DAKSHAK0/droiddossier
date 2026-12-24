@@ -199,17 +199,35 @@ def plan(args, selected):
     return files, encoded, sizes, total
 
 
-def disclose(inventory, omitted):
+def warn_duplicate_logs(logs, excluded):
+    """Compare path arguments without resolving or inspecting excluded files."""
+    groups = {}
+    cwd = Path.cwd()
+    for index, path in enumerate(logs, 1):
+        groups.setdefault(cwd / path, []).append(index)
+    for indices in groups.values():
+        if len(indices) < 2:
+            continue
+        positions = ", ".join(f"#{i}" for i in indices)
+        kept = ", ".join(f"#{i}" for i in indices if i not in excluded)
+        print(f"Warning: Duplicate log path {positions}. Still included: {kept or 'none'}.")
+        if kept:
+            print("  Use --omit-log N for each unwanted position. Keep at least one log.")
+
+
+def disclose(inventory, logs, omitted):
     """Explain inclusion rules using generated names and argument numbers only."""
     print("Included by the current selection")
     for role, name in inventory.items():
         reason = "required labels" if name == "metadata.json" else "explicitly selected, copied as supplied"
         print(f"  {role} -> {name} ({reason})")
     print("Omitted")
-    for index in sorted(set(omitted)):
+    excluded = set(omitted)
+    for index in sorted(excluded):
         print(f"  --log #{index} (excluded by --omit-log {index})")
     print("  Source paths as entry names (fixed ZIP names only)")
     print("  Unselected files and diagnostics (no automatic collection)")
+    warn_duplicate_logs(logs, excluded)
     print("No ZIP written. No content inspection or redaction.")
     print("Review retained files and labels for sensitive data before packing.")
     if omitted:
@@ -223,7 +241,7 @@ def pack(args):
         roles = ["--device + --test", "--media", *(f"--log #{i}" for i in selected), "--replay"]
         inventory = dict(zip(roles, sizes, strict=True))
         if args.disclosure:
-            disclose(inventory, args.omit_log)
+            disclose(inventory, args.log, args.omit_log)
         else:
             for role, name in inventory.items():
                 print(f"{role} -> {name} ({sizes[name]} bytes)")
