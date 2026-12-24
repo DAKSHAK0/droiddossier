@@ -38,6 +38,34 @@ The preview maps each flag to its archive name, numbering logs in argument order
 
 The preview uses file attributes and the encoded metadata size. It checks layout and size limits without opening inputs or creating an archive. It cannot check readability, replay text, disk space or subsequent file changes. Review and redact the actual inputs before packing.
 
+## Decide what to share
+
+**DroidDossier lets you choose evidence for one Android test failure, preview what will travel and verify the ZIP offline.**
+
+Use [Android bugreport](https://developer.android.com/studio/debug/bug-report) when you need broader diagnostics such as system service state, error logs and system messages. DroidDossier packs only the files and labels you select. It does not collect those diagnostics automatically.
+
+Try this before-and-after demo in a POSIX shell from the project root. Both logs are synthetic. The first describes an unrelated background sync. The second records the failed assertion.
+
+```sh
+(
+set -- --media sample/failure.png --log sample/context.log --log sample/test.log \
+  --device "Mock API 35" --test CheckoutTest.confirmOrder --replay sample/replay.md
+
+# Before: both logs are selected. No ZIP is written.
+python3 mobile_bug_pack.py "$@" --disclosure
+
+# After: exclude the first input and review the exact selection before packing.
+set -- "$@" --omit-log 1
+python3 mobile_bug_pack.py "$@" --disclosure
+python3 mobile_bug_pack.py "$@" --output focused.zip
+python3 mobile_bug_pack.py report focused.zip
+)
+```
+
+The second view shows why log #1 is omitted and maps log #2 to `logs/1.log`. The final report should show one log and four entries. Repeat `--omit-log N` for additional exclusions. Positions start at 1 in the original argument order. Keep at least one log. The same selection applies to `--dry-run` and packing. The CLI saves no choices.
+
+The disclosure view prints only roles, numbered positions, generated entry names and selection rules. It omits sizes, source paths, labels and file contents. It does **not** scan or redact data. Excluding a position cannot remove sensitive material copied elsewhere or a file selected twice. Review retained labels, screenshots, logs and replay text before sharing.
+
 ## Verify a received bundle
 
 Run `python3 mobile_bug_pack.py verify failure.zip` with Python 3.10+ and the received ZIP. No phone, adb or original inputs are needed. The command reads the ZIP in place without extracting files or executing replay instructions. Exit 0 means the ordered file names, local headers, CRCs, device and test strings, and nonblank UTF-8 replay passed. Invalid or unsupported bundles exit 2.

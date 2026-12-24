@@ -143,15 +143,26 @@ def verify(path):
     print(f"Verified {count} entries in {path}")
 
 
-def plan(args):
+def select_logs(logs, omitted):
+    """Filter by original argument position before touching any log paths."""
+    excluded = set(omitted)
+    if any(index < 1 or index > len(logs) for index in excluded):
+        raise ValueError("--omit-log must identify an existing --log starting at 1")
+    selected = {i: path for i, path in enumerate(logs, 1) if i not in excluded}
+    if not selected:
+        raise ValueError("keep at least one log")
+    if len(selected) > MAX_ENTRIES - 3:
+        raise ValueError(f"expected at most {MAX_ENTRIES - 3} included logs")
+    return selected
+
+
+def plan(args, selected):
     """Build the ordered inventory from file attributes and bounded CLI metadata."""
     suffix = args.media.suffix.lower()
     if suffix not in MEDIA:
         raise ValueError("expected PNG, JPEG, MP4 or WebM media")
-    if len(args.log) > MAX_ENTRIES - 3:
-        raise ValueError(f"expected at most {MAX_ENTRIES - 3} logs")
     files = {f"media/failure{suffix}": args.media}
-    for index, log in enumerate(args.log, 1):
+    for index, log in enumerate(selected.values(), 1):
         files[f"logs/{index}.log"] = log
     files["replay.md"] = args.replay
 
@@ -188,14 +199,35 @@ def plan(args):
     return files, encoded, sizes, total
 
 
+def disclose(inventory, omitted):
+    """Explain inclusion rules using generated names and argument numbers only."""
+    print("Included by the current selection")
+    for role, name in inventory.items():
+        reason = "required labels" if name == "metadata.json" else "explicitly selected, copied as supplied"
+        print(f"  {role} -> {name} ({reason})")
+    print("Omitted")
+    for index in sorted(set(omitted)):
+        print(f"  --log #{index} (excluded by --omit-log {index})")
+    print("  Source paths as entry names (fixed ZIP names only)")
+    print("  Unselected files and diagnostics (no automatic collection)")
+    print("No ZIP written. No content inspection or redaction.")
+    print("Review retained files and labels for sensitive data before packing.")
+    if omitted:
+        print("Keep the same log order and --omit-log options when packing. Choices are not saved.")
+
+
 def pack(args):
-    files, encoded, sizes, total = plan(args)
-    if args.dry_run:
-        roles = ["--device + --test", "--media",
-                 *(f"--log #{i}" for i in range(1, len(args.log) + 1)), "--replay"]
-        for role, (name, size) in zip(roles, sizes.items(), strict=True):
-            print(f"{role} -> {name} ({size} bytes)")
-        print(f"Dry run: {len(sizes)} entries, {total} ZIP bytes. No input contents read or ZIP written.")
+    selected = select_logs(args.log, args.omit_log)
+    files, encoded, sizes, total = plan(args, selected)
+    if args.dry_run or args.disclosure:
+        roles = ["--device + --test", "--media", *(f"--log #{i}" for i in selected), "--replay"]
+        inventory = dict(zip(roles, sizes, strict=True))
+        if args.disclosure:
+            disclose(inventory, args.omit_log)
+        else:
+            for role, name in inventory.items():
+                print(f"{role} -> {name} ({sizes[name]} bytes)")
+            print(f"Dry run: {len(sizes)} entries, {total} ZIP bytes. No input contents read or ZIP written.")
         return
 
     # Stage on the destination filesystem. Linking fails if the name exists.
@@ -216,7 +248,7 @@ def pack(args):
 class PreviewParser(argparse.ArgumentParser):
     def error(self, message):
         # argparse may echo private tokens from malformed arguments.
-        super().error("invalid preview arguments, use --dry-run instead of --output (see --help)")
+        super().error("choose one of --dry-run, --disclosure or --output and check arguments (see --help)")
 
 
 class ReportParser(argparse.ArgumentParser):
@@ -249,7 +281,7 @@ def main():
             parser.error(str(exc) or "invalid ZIP")
         return
 
-    preview = any(arg.split("=", 1)[0] == "--dry-run" for arg in sys.argv[1:])
+    preview = any(arg.split("=", 1)[0] in {"--dry-run", "--disclosure"} for arg in sys.argv[1:])
     parser_class = PreviewParser if preview else argparse.ArgumentParser
     parser = parser_class(
         allow_abbrev=False,
@@ -258,18 +290,22 @@ def main():
     parser.add_argument("--media", required=True, type=Path, help="PNG, JPEG, MP4 or WebM")
     parser.add_argument("--log", required=True, type=Path, action="append",
                         help="test log (repeat for more)")
+    parser.add_argument("--omit-log", type=int, action="append", default=[], metavar="N",
+                        help="exclude the Nth --log, starting at 1 (repeatable)")
     parser.add_argument("--device", required=True, help="model and Android API level")
     parser.add_argument("--test", required=True, help="failing test identifier")
     parser.add_argument("--replay", required=True, type=Path, help="UTF-8 replay steps")
     destination = parser.add_mutually_exclusive_group(required=True)
     destination.add_argument("--output", type=Path, help="new ZIP path")
+    destination.add_argument("--disclosure", action="store_true",
+                             help="explain included and omitted evidence without writing a ZIP")
     destination.add_argument("--dry-run", action="store_true",
                              help="show planned entries and sizes without opening input files")
     args = parser.parse_args()
     try:
         pack(args)
     except (OSError, ValueError, zipfile.BadZipFile, zipfile.LargeZipFile) as exc:
-        if args.dry_run:
+        if args.dry_run or args.disclosure:
             parser.exit(2, f"preview error: {exc}\n")
         parser.error(str(exc))
 

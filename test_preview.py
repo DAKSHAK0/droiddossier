@@ -25,8 +25,8 @@ class PreviewTests(unittest.TestCase):
             path.write_bytes(f"PRIVATE content {name}".encode())
             self.args.extend([flag, str(path)])
 
-    def preview(self, *extra, status=0):
-        result = subprocess.run([*self.args, "--dry-run", *extra], cwd=self.root,
+    def preview(self, *extra, status=0, mode="--dry-run"):
+        result = subprocess.run([*self.args, mode, *extra], cwd=self.root,
                                 text=True, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, status, result)
         for stream in (result.stdout, result.stderr):
@@ -49,16 +49,54 @@ class PreviewTests(unittest.TestCase):
                 for role, item in zip(roles, archive.infolist(), strict=True)])
         self.assertIn(f"5 entries, {output.stat().st_size} ZIP bytes", lines[-1])
 
+    def test_disclosure_matches_filtered_archive(self):
+        fourth = self.root / "PRIVATE fourth.log"
+        fourth.write_bytes(b"PRIVATE fourth")
+        self.args += ["--log", str(self.root / "PRIVATE absent.log"), "--log", str(fourth)]
+        omit = ["--omit-log", "1", "--omit-log", "3"]
+        before = list(self.root.iterdir())
+        disclosure = self.preview(*omit, mode="--disclosure")
+        preview = self.preview(*omit)
+        self.assertCountEqual(before, self.root.iterdir())
+        for index in (1, 3):
+            self.assertIn(f"--log #{index} (excluded by --omit-log {index})", disclosure)
+        for text in (preview, disclosure):
+            self.assertIn("--log #2 -> logs/1.log", text)
+            self.assertIn("--log #4 -> logs/2.log", text)
+        self.assertIn("No content inspection or redaction", disclosure)
+        self.assertIn("no automatic collection", disclosure)
+        output = self.root / "bundle.zip"
+        subprocess.run([*self.args, *omit, "--output", output], check=True, capture_output=True)
+        self.assertIn(f"5 entries, {output.stat().st_size} ZIP bytes", preview)
+        with zipfile.ZipFile(output) as archive:
+            self.assertEqual(archive.read("logs/1.log"), b"PRIVATE content second.log")
+            self.assertEqual(archive.read("logs/2.log"), fourth.read_bytes())
+        self.assertNotIn(b"PRIVATE content first.log", output.read_bytes())
+
+    def test_invalid_omissions_never_publish(self):
+        output = self.root / "PRIVATE.zip"
+        for options in [("0",), ("3",), ("-1",), ("1", "--omit-log", "2")]:
+            self.preview("--omit-log", *options, mode="--disclosure", status=2)
+            result = subprocess.run([*self.args, "--omit-log", *options, "--output", output],
+                                    capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 2)
+            self.assertFalse(output.exists())
+        for extra in [("--omit-log", "PRIVATE"), ("--dry-run",), ("--output", str(output))]:
+            self.preview(*extra, mode="--disclosure", status=2)
+        self.assertFalse(output.exists())
+
     def test_no_content_access_or_staging(self):
-        with (
-            patch.object(sys, "argv", [*self.args[1:], "--dry-run"]),
-            patch.object(Path, "open", side_effect=AssertionError("opened input")),
-            patch.object(zipfile, "ZipFile", side_effect=AssertionError("opened archive")),
-            patch.object(tempfile, "TemporaryDirectory", side_effect=AssertionError("staged")),
-            redirect_stdout(StringIO()) as out,
-        ):
-            mbp.main()
-            self.assertIn("Dry run", out.getvalue())
+        for mode in ("--dry-run", "--disclosure"):
+            with (
+                self.subTest(mode=mode),
+                patch.object(sys, "argv", [*self.args[1:], mode]),
+                patch.object(Path, "open", side_effect=AssertionError("opened input")),
+                patch.object(zipfile, "ZipFile", side_effect=AssertionError("opened archive")),
+                patch.object(tempfile, "TemporaryDirectory", side_effect=AssertionError("staged")),
+                redirect_stdout(StringIO()) as out,
+            ):
+                mbp.main()
+                self.assertIn("--media -> media/failure.png", out.getvalue())
 
     def test_private_errors(self):
         self.preview("--dry-run=PRIVATE", status=2)
