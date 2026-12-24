@@ -25,6 +25,8 @@ jobs:
             sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           fi
           image='system-images;android-30;default;x86_64'
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           sdkmanager --install "emulator" "$image" </dev/null
           avdmanager create avd -n smoke -k "$image" <<< no
           "$ANDROID_HOME/emulator/emulator" -accel-check
