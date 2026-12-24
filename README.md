@@ -58,3 +58,7 @@ The capture directory is intentionally excluded from Git. The helper checks PNG 
 - The packer streams files into an uncompressed ZIP with fixed timestamps and generated relative names. It checks exact member names and CRCs before linking the result into place. Budget disk space for the full input size. CRCs detect accidental corruption and provide no authentication.
 
 MIT licensed. See LICENSE.
+
+## Optional hosted smoke test
+
+In GitHub Actions select **Android emulator smoke → Run workflow** on main, or push to the dedicated `smoke/android` branch. The 15-minute job boots a disposable Android 30 AOSP emulator on standard Ubuntu, captures the boot screen and a tagged log message, then checks ZIP integrity, metadata and file contents. Screenshots, logs and bundles stay on the runner. Regular pushes to main and pull requests keep the offline tests.
