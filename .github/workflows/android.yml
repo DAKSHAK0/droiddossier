@@ -35,7 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           "$ANDROID_HOME/emulator/emulator" -avd smoke -port 5554 -accel on \
-            -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader \
+            -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect \
             -camera-back none -camera-front none >"$RUNNER_TEMP/emulator.log" 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
@@ -43,7 +43,11 @@ jobs:
           serial=emulator-5554
           deadline=$((SECONDS + 300))
           until [[ "$(timeout 10 adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; do
-            kill -0 "$pid" || { echo 'Emulator exited before boot'; exit 1; }
+            if ! kill -0 "$pid" 2>/dev/null; then
+              echo "Emulator exited before boot"
+              grep -Ei "fatal|error|panic|unknown option|invalid|unsupported" "$RUNNER_TEMP/emulator.log" | tail -n 8 || true
+              exit 1
+            fi
             (( SECONDS < deadline )) || { echo 'Boot timed out'; exit 1; }
             sleep 3
           done
