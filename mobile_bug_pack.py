@@ -4,8 +4,112 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
+import struct
+import sys
 import tempfile
 import zipfile
+
+
+MEDIA = {".png", ".jpg", ".jpeg", ".mp4", ".webm"}
+MAX_ARCHIVE = 1024 ** 3
+MAX_DIRECTORY = 64 * 1024
+MAX_METADATA = 64 * 1024
+MAX_REPLAY = 1024 ** 2
+
+
+def check_directory(source):
+    """Bound the directory before ZipFile allocates it. The writer has no ZIP comment."""
+    size = source.seek(0, os.SEEK_END)
+    if not 42 <= size <= MAX_ARCHIVE:
+        raise ValueError("invalid ZIP size or archive exceeds 1 GiB")
+    source.seek(-42, os.SEEK_END)
+    # Standard end-of-central-directory record and preceding ZIP64 locator slot.
+    locator, end, disk, start, count, total, length, offset, comment = struct.unpack(
+        "<20s4s4H2IH", source.read(42))
+    if (end != b"PK\x05\x06" or locator.startswith(b"PK\x06\x07") or
+            disk or start or comment or count != total or offset + length != size - 22):
+        raise ValueError("expected a single standard ZIP without a comment")
+    if not 4 <= total <= 256 or length > MAX_DIRECTORY:
+        raise ValueError("expected 4 to 256 entries and at most 64 KiB of directory data")
+    return total, offset
+
+
+def check_headers(source, items, directory):
+    """Confirm contiguous local records agree with the directory used by zipfile."""
+    position = 0
+    for item in items:
+        source.seek(position)
+        header = source.read(30)
+        if len(header) != 30 or item.header_offset != position:
+            raise ValueError("invalid ZIP member offset")
+        signature, flags, method, crc, stored, size, name_len, extra = struct.unpack(
+            "<4s2xHH4xIIIHH", header)
+        name = item.orig_filename.encode("ascii")
+        if (signature != b"PK\x03\x04" or flags or method or crc != item.CRC or
+                stored != item.compress_size or size != item.file_size or
+                name_len != len(name) or source.read(name_len) != name):
+            raise ValueError(f"inconsistent local ZIP header for {item.orig_filename}")
+        position += 30 + name_len + extra + size
+        if position > directory:
+            raise ValueError("member exceeds ZIP data area")
+    if position != directory:
+        raise ValueError("unexpected data before ZIP directory")
+
+
+def read_text(archive, item):
+    try:
+        return archive.read(item).decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError(f"{item.orig_filename} must be UTF-8") from None
+
+
+def metadata_object(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate metadata field")
+    return fields
+
+
+def verify(path):
+    """Check a received bundle in place without extracting or executing anything."""
+    if not path.is_file():
+        raise ValueError("expected a regular ZIP file")
+    with path.open("rb") as source:
+        count, directory = check_directory(source)
+        with zipfile.ZipFile(source) as archive:
+            items = archive.infolist()
+            if len(items) != count:
+                raise ValueError("inconsistent entry count")
+            media = items[1].orig_filename
+            logs = [f"logs/{n}.log" for n in range(1, count - 2)]
+            expected = ["metadata.json", media, *logs, "replay.md"]
+            if (media not in {"media/failure" + ext for ext in MEDIA} or
+                    [item.orig_filename for item in items] != expected):
+                raise ValueError("expected metadata, one media file, numbered logs and replay.md")
+            for item in items:
+                kind = stat.S_IFMT(item.external_attr >> 16)
+                if (kind not in (0, stat.S_IFREG) or item.external_attr & 0x10 or
+                        item.flag_bits or item.compress_type != zipfile.ZIP_STORED or
+                        not item.file_size or item.file_size != item.compress_size):
+                    raise ValueError("expected nonempty, uncompressed regular files")
+            if items[0].file_size > MAX_METADATA or items[-1].file_size > MAX_REPLAY:
+                raise ValueError("metadata exceeds 64 KiB or replay exceeds 1 MiB")
+
+            check_headers(source, items, directory)
+            metadata = json.loads(read_text(archive, items[0]),
+                                  object_pairs_hook=metadata_object)
+            if (not isinstance(metadata, dict) or set(metadata) != {"device", "test"} or
+                    not all(isinstance(v, str) and v.strip() for v in metadata.values())):
+                raise ValueError("metadata must contain only nonblank device and test strings")
+            if not read_text(archive, items[-1]).strip():
+                raise ValueError("empty replay instructions")
+            # Reading each member to EOF checks its CRC. Never buffer a whole recording.
+            for item in items[1:-1]:
+                with archive.open(item) as member:
+                    while member.read(64 * 1024):
+                        pass
+    print(f"Verified {count} entries in {path}")
 
 
 def validate(path, expected):
@@ -20,7 +124,7 @@ def validate(path, expected):
 
 def pack(args):
     suffix = args.media.suffix.lower()
-    if suffix not in {".png", ".jpg", ".jpeg", ".mp4", ".webm"}:
+    if suffix not in MEDIA:
         raise ValueError("expected PNG, JPEG, MP4 or WebM media")
     files = {f"media/failure{suffix}": args.media}
     for index, log in enumerate(args.log, 1):
@@ -55,7 +159,20 @@ def pack(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ["verify"]:
+        parser = argparse.ArgumentParser(prog=f"{Path(sys.argv[0]).name} verify",
+                                         description=verify.__doc__)
+        parser.add_argument("bundle", type=Path)
+        args = parser.parse_args(sys.argv[2:])
+        try:
+            verify(args.bundle)
+        except (OSError, ValueError, RecursionError, EOFError, NotImplementedError,
+                struct.error, zipfile.BadZipFile) as exc:
+            parser.error(str(exc) or "invalid ZIP")
+        return
+
+    parser = argparse.ArgumentParser(
+        description=__doc__, epilog="To check a received ZIP, run %(prog)s verify BUNDLE.zip")
     parser.add_argument("--media", required=True, type=Path, help="PNG, JPEG, MP4 or WebM")
     parser.add_argument("--log", required=True, type=Path, action="append",
                         help="test log (repeat for more)")

@@ -10,11 +10,11 @@ Use Python 3.10+ on Linux or macOS with a local filesystem supporting hard links
 python3 mobile_bug_pack.py --media sample/failure.png --log sample/test.log \
   --device "Mock API 35" --test CheckoutTest.confirmOrder \
   --replay sample/replay.md --output failure.zip
-python3 -m zipfile -t failure.zip
+python3 mobile_bug_pack.py verify failure.zip
 python3 -m zipfile -l failure.zip
 ```
 
-Expect `Verified 4 entries in failure.zip`, then `Done testing` and a listing of these files.
+Expect `Verified 4 entries in failure.zip` twice, then a listing of these files.
 
 | Entry | Contents |
 | --- | --- |
@@ -24,6 +24,14 @@ Expect `Verified 4 entries in failure.zip`, then `Done testing` and a listing of
 | replay.md | Steps and expected offline behavior |
 
 The sample is synthetic. No Android app is included. Run `python3 -m unittest -v` for the offline tests.
+
+## Verify a received bundle
+
+Run `python3 mobile_bug_pack.py verify failure.zip` with Python 3.10+ and the received ZIP. No phone, adb or original inputs are needed. The command reads the ZIP in place without extracting files or executing replay instructions. Exit 0 means the ordered file names, local headers, CRCs, device and test strings, and nonblank UTF-8 replay passed. Invalid or unsupported bundles exit 2.
+
+The recipient check accepts the packer's uncompressed layout with 1–253 numbered logs. Its limits are 1 GiB for the ZIP, 64 KiB each for the central directory and metadata, and 1 MiB for replay text. ZIP64, encryption, archive comments and split archives are unsupported. The packer's own check covers paths and CRCs and can accept larger bundles. Run the recipient check before sharing.
+
+Verification cannot establish who created a bundle, whether a test ran on a device, or whether media and logs are safe to open.
 
 ## Use your own failure
 
