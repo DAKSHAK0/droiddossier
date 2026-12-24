@@ -25,6 +25,45 @@ Expect `Verified 4 entries in failure.zip` twice, then a listing of these files.
 
 The sample is synthetic. No Android app is included. Run `python3 -m unittest -v` for the offline tests.
 
+## One-minute demo with reusable evidence profiles
+
+**Choose a QA handoff by name, preview the permitted ZIP entries and verify the result offline.** A local JSON profile selects logs by role, even when a test runner supplies them in a different order. For broader system service diagnostics and system messages, see [Android bugreport](https://developer.android.com/studio/debug/bug-report).
+
+From the project root in a POSIX shell, try the same synthetic evidence twice. Preview both handoffs before writing either ZIP.
+
+```sh
+(
+set -e
+set -- --media sample/failure.png --log context=sample/context.log \
+  --log assertion=sample/test.log --device "Mock API 35" \
+  --test CheckoutTest.confirmOrder --replay sample/replay.md
+python3 mobile_bug_pack.py profile sample/qa.json "$@" --preview
+python3 mobile_bug_pack.py profile sample/triage.json "$@" --preview
+out=$(mktemp -d ./handoff.XXXXXX)
+for handoff in qa triage; do
+  python3 mobile_bug_pack.py profile "sample/$handoff.json" "$@" --output "$out/$handoff.zip"
+  python3 mobile_bug_pack.py verify "$out/$handoff.zip"
+done
+)
+```
+
+| Profile | Preview and verified ZIP | Logs in archive order |
+| --- | --- | --- |
+| [QA](sample/qa.json) | 5 entries | Assertion as `logs/1.log`, background sync as `logs/2.log` |
+| [Triage](sample/triage.json) | 4 entries | Assertion as `logs/1.log` only |
+
+Both keep `metadata.json`, `media/failure.png` and `replay.md`. The profile and role names stay local. Preview opens only the profile and checks input attributes and limits. It shows generated names and extensions only. Packing reads the selected files and verifies the ZIP before publication.
+
+To reuse a selection, copy the triage profile and edit its ordered `logs` list.
+
+```json
+{"metadata":["device","test"],"media":"png","logs":["assertion"],"replay":true}
+```
+
+Use a UTF-8 JSON file up to 16 KiB with exactly these four keys. The bundle format requires both labels in the order shown, one media extension (`png`, `jpg`, `jpeg`, `mp4` or `webm`), replay enabled and 1–253 distinct log roles. Start roles with a lowercase ASCII letter and use up to 32 lowercase letters, digits, underscores or hyphens. Supply each required role once with `--log role=path`. Missing or duplicate roles and mismatched media extensions fail. Unlisted log roles are skipped without inspecting their files. Positional `--omit-log` applies only outside profile mode.
+
+**Profiles do not redact content.** Check the role assignments and review every retained file and label. The same file can still be supplied under a permitted role. A received ZIP cannot prove which profile the sender used.
+
 ## Preview before packing
 
 Replace `--output failure.zip` with `--dry-run` to list exactly which archive entries would be created and how many bytes they would use.

@@ -40,3 +40,4 @@ jobs:
             --replay "Bug report/replay steps.md" --output "Bug report/failure bundle.zip"
           python mobile_bug_pack.py verify "Bug report/failure bundle.zip"
           python -m zipfile -l "Bug report/failure bundle.zip"
+      - run: python -m unittest -v test_profiles

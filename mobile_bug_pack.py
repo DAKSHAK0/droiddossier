@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import struct
@@ -16,6 +17,7 @@ MAX_ARCHIVE = 1024 ** 3
 MAX_ENTRIES = 256
 MAX_DIRECTORY = 64 * 1024
 MAX_METADATA = 64 * 1024
+MAX_PROFILE = 16 * 1024
 MAX_REPLAY = 1024 ** 2
 
 
@@ -238,9 +240,50 @@ def disclose(inventory, logs, omitted):
         print("Keep the same log order and --omit-log options when packing. Choices are not saved.")
 
 
+ROLE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+
+
+def profile_logs(args):
+    """Resolve roles in policy order without inspecting any omitted paths."""
+    info = args.profile.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_PROFILE:
+        raise ValueError("expected a regular profile up to 16 KiB")
+    with args.profile.open("rb") as source:
+        raw = source.read(MAX_PROFILE + 1)
+    if len(raw) > MAX_PROFILE:
+        raise ValueError("profile exceeds 16 KiB")
+    try:
+        policy = json.loads(raw.decode("utf-8"), object_pairs_hook=metadata_object)
+    except (ValueError, RecursionError):
+        raise ValueError("expected UTF-8 JSON with unique profile keys") from None
+    if (not isinstance(policy, dict) or set(policy) != {"metadata", "media", "logs", "replay"}
+            or policy["metadata"] != ["device", "test"] or policy["replay"] is not True):
+        raise ValueError("expected metadata, media, logs and replay as in sample/qa.json")
+    if args.media.suffix.lower() not in MEDIA or policy["media"] != args.media.suffix.lower()[1:]:
+        raise ValueError("media extension must match the profile")
+    roles = policy["logs"]
+    if (not isinstance(roles, list) or not 1 <= len(roles) <= MAX_ENTRIES - 3
+            or not all(isinstance(role, str) and ROLE.fullmatch(role) for role in roles)
+            or len(set(roles)) != len(roles)):
+        raise ValueError("expected 1-253 distinct log roles in the profile")
+    inputs = {}
+    for assignment in args.log:
+        role, _, path = assignment.partition("=")
+        if not ROLE.fullmatch(role) or not path or role in inputs:
+            raise ValueError("use one --log ROLE=PATH per distinct role")
+        inputs[role] = path
+    if not inputs.keys() >= set(roles):
+        raise ValueError("supply every log role required by the profile")
+    return {role: Path(inputs[role]) for role in roles}
+
+
 def pack(args):
-    selected = select_logs(args.log, args.omit_log)
+    selected = profile_logs(args) if args.profile else select_logs(args.log, args.omit_log)
     files, encoded, sizes, total = plan(args, selected)
+    if args.profile and args.preview:
+        for name in sizes:
+            print(f"{name} ({Path(name).suffix[1:].upper()})")
+        return
     if args.dry_run or args.disclosure:
         roles = ["--device + --test", "--media", *(f"--log #{i}" for i in selected), "--replay"]
         inventory = dict(zip(roles, sizes, strict=True))
@@ -264,7 +307,13 @@ def pack(args):
                     shutil.copyfileobj(source, target)
         count = check_bundle(staged)
         os.link(staged, args.output)
-    print(f"Verified {count} entries in {args.output}")
+    destination = "" if args.profile else f" in {args.output}"
+    print(f"Verified {count} entries{destination}")
+
+
+class ProfileParser(argparse.ArgumentParser):
+    def error(self, message):
+        super().error("check profile arguments and choose --preview or --output (see --help)")
 
 
 class PreviewParser(argparse.ArgumentParser):
@@ -303,30 +352,46 @@ def main():
             parser.error(str(exc) or "invalid ZIP")
         return
 
-    preview = any(arg.split("=", 1)[0] in {"--dry-run", "--disclosure"} for arg in sys.argv[1:])
-    parser_class = PreviewParser if preview else argparse.ArgumentParser
-    parser = parser_class(
-        allow_abbrev=False,
-        description=__doc__, epilog="Use %(prog)s verify BUNDLE.zip for a short check "
-        "or %(prog)s report BUNDLE.zip for an inventory and warnings.")
+    profile = sys.argv[1:2] == ["profile"]
+    if profile:
+        parser = ProfileParser(prog=f"{Path(sys.argv[0]).name} profile", allow_abbrev=False,
+                               description="Select only the evidence allowed by a local JSON profile.")
+        parser.add_argument("profile", type=Path)
+        parser.add_argument("--log", required=True, action="append", metavar="ROLE=PATH",
+                            help="repeat for each log, unlisted roles are omitted")
+        parser.set_defaults(dry_run=False, disclosure=False)
+    else:
+        preview = any(arg.split("=", 1)[0] in {"--dry-run", "--disclosure"} for arg in sys.argv[1:])
+        parser_class = PreviewParser if preview else argparse.ArgumentParser
+        parser = parser_class(
+            allow_abbrev=False,
+            description=__doc__, epilog="Use %(prog)s verify BUNDLE.zip for a short check, "
+            "%(prog)s report BUNDLE.zip for an inventory or %(prog)s profile --help for reusable selections.")
+        parser.set_defaults(profile=None)
+        parser.add_argument("--log", required=True, type=Path, action="append",
+                            help="test log (repeat for more)")
+        parser.add_argument("--omit-log", type=int, action="append", default=[], metavar="N",
+                            help="exclude the Nth --log, starting at 1 (repeatable)")
     parser.add_argument("--media", required=True, type=Path, help="PNG, JPEG, MP4 or WebM")
-    parser.add_argument("--log", required=True, type=Path, action="append",
-                        help="test log (repeat for more)")
-    parser.add_argument("--omit-log", type=int, action="append", default=[], metavar="N",
-                        help="exclude the Nth --log, starting at 1 (repeatable)")
     parser.add_argument("--device", required=True, help="model and Android API level")
     parser.add_argument("--test", required=True, help="failing test identifier")
     parser.add_argument("--replay", required=True, type=Path, help="UTF-8 replay steps")
     destination = parser.add_mutually_exclusive_group(required=True)
     destination.add_argument("--output", type=Path, help="new ZIP path")
-    destination.add_argument("--disclosure", action="store_true",
-                             help="explain included and omitted evidence without writing a ZIP")
-    destination.add_argument("--dry-run", action="store_true",
-                             help="show planned entries and sizes without opening input files")
-    args = parser.parse_args()
+    if profile:
+        destination.add_argument("--preview", action="store_true", help="list permitted entry names and types")
+    else:
+        destination.add_argument("--disclosure", action="store_true",
+                                 help="explain included and omitted evidence without writing a ZIP")
+        destination.add_argument("--dry-run", action="store_true",
+                                 help="show planned entries and sizes without opening input files")
+    args = parser.parse_args(sys.argv[2:] if profile else sys.argv[1:])
     try:
         pack(args)
     except (OSError, ValueError, zipfile.BadZipFile, zipfile.LargeZipFile) as exc:
+        if profile:
+            reason = str(exc) if isinstance(exc, ValueError) else "check profile, inputs and new output path"
+            parser.exit(2, f"profile error: {reason}\n")
         if args.dry_run or args.disclosure:
             parser.exit(2, f"preview error: {exc}\n")
         parser.error(str(exc))
