@@ -38,7 +38,7 @@ adb devices -l
 python3 capture.py emulator-5554  # replace with your local emulator serial
 ```
 
-The helper accepts only an explicit `emulator-<port>` serial. It checks adb state, boot completion and API level before requesting a screenshot. Each adb call times out after 20 seconds. If a check fails, follow the printed hint and retry. Move any previous capture directory first.
+The helper accepts only an explicit `emulator-<port>` serial. Unset `ADB_SERVER_SOCKET` and `ANDROID_ADB_SERVER_ADDRESS` first so adb uses the local server. The helper checks adb state, boot completion and API level before requesting a screenshot. Each adb call times out after 20 seconds. If a check fails, follow the printed hint and retry. Move any previous capture directory first.
 
 Continue only after success. Open capture/screen.png and check the complete image, including the status bar. Save a redacted failure excerpt from your test runner as capture/test.log and write capture/replay.md. Skip unrelated device logs. Run this from the same project root after replacing the example test name.
 
@@ -49,7 +49,7 @@ python3 mobile_bug_pack.py --media capture/screen.png --log capture/test.log \
 python3 -m zipfile -t checkout.zip
 ```
 
-The capture directory is intentionally excluded from Git. The helper checks PNG signature and end marker only. Always inspect the image.
+The capture directory is intentionally excluded from Git. The helper checks PNG framing, image data presence and chunk checksums. It does not decode pixels. Always inspect the image.
 
 ## Boundaries
 

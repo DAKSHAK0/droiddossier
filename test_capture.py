@@ -1,5 +1,4 @@
 """Exercise the documented command against a local stand-in for adb."""
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -34,7 +33,7 @@ esac
                    IMAGE=str(ROOT / "sample/failure.png"))
         env.update(values)
         return subprocess.run([sys.executable, ROOT / "capture.py", serial],
-                              cwd=self.cwd, env=env, text=True, capture_output=True)
+                              cwd=self.cwd, env=env, text=True, capture_output=True, timeout=30)
 
     def test_capture_and_refuse_overwrite(self):
         result = self.cli()
@@ -60,11 +59,37 @@ esac
                 self.assertFalse(self.folder.exists())
         self.assertNotIn("screencap", (self.cwd / "calls").read_text())
 
-    def test_truncated_png(self):
-        image = self.cwd / "broken.png"
-        image.write_bytes((ROOT / "sample/failure.png").read_bytes()[:-1])
-        self.assertIn("incomplete PNG", self.cli(IMAGE=str(image)).stderr)
+    def test_screenshot_command_failure(self):
+        result = self.cli(IMAGE="missing.png")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Screenshot capture failed", result.stderr)
         self.assertFalse(self.folder.exists())
+
+    def test_server_overrides_stop_before_adb(self):
+        for key in ("ADB_SERVER_SOCKET", "ANDROID_ADB_SERVER_ADDRESS"):
+            with self.subTest(key=key):
+                result = self.cli(**{key: "tcp:example.invalid:5037"})
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(f"Unset {key}", result.stderr)
+                self.assertFalse((self.cwd / "calls").exists())
+                self.assertFalse(self.folder.exists())
+
+    def test_damaged_screenshot(self):
+        image = self.cwd / "broken.png"
+        png = (ROOT / "sample/failure.png").read_bytes()
+        cases = {
+            "truncated": png[:-1],
+            "empty": png[:8] + png[-12:],
+            "missing data": png[:33] + png[-12:],
+            "bad checksum": png[:29] + bytes([png[29] ^ 1]) + png[30:],
+        }
+        for name, content in cases.items():
+            with self.subTest(name=name):
+                image.write_bytes(content)
+                result = self.cli(IMAGE=str(image))
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("incomplete PNG", result.stderr)
+                self.assertFalse(self.folder.exists())
 
     def test_missing_adb(self):
         self.adb.unlink()
