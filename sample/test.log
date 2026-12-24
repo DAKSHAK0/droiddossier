@@ -1,0 +1,3 @@
+MOCK 00:00 CheckoutTest.confirmOrder started (offline fixture)
+MOCK 00:01 tap Place order
+MOCK 00:06 FAIL expected "Saved for later", found "Network unavailable"
