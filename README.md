@@ -61,4 +61,4 @@ MIT licensed. See LICENSE.
 
 ## Optional hosted smoke test
 
-In GitHub Actions select **Android emulator smoke → Run workflow** on main, or push to the dedicated `smoke/android` branch. The 15-minute job boots a disposable Android 30 AOSP emulator on standard Ubuntu, captures the boot screen and a tagged log message, then checks ZIP integrity, metadata and file contents. Screenshots, logs and bundles stay on the runner. Regular pushes to main and pull requests keep the offline tests.
+In GitHub Actions select **Android emulator smoke → Run workflow** on main. Choose API **30** (default) or **34**. Pushes to the dedicated `smoke/android` branch use API 30. The 15-minute job boots a disposable AOSP x86_64 emulator on standard Ubuntu, captures the boot screen and a tagged log message, then checks the reported API against your selection, ZIP integrity, metadata and file contents. Screenshots, logs and bundles stay on the runner. Regular pushes to main and pull requests keep the offline tests.

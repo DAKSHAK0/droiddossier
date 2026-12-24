@@ -1,6 +1,13 @@
 name: Android emulator smoke
 on:
   workflow_dispatch:
+    inputs:
+      api:
+        description: AOSP API level
+        required: true
+        type: choice
+        default: '30'
+        options: ['30', '34']
   push:
     branches: [smoke/android]
 
@@ -11,20 +18,26 @@ jobs:
   capture:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      API_LEVEL: ${{ inputs.api || '30' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Prepare disposable Android 30 emulator
+      - name: Prepare disposable Android emulator
         shell: bash
         run: |
           set -euo pipefail
+          case "$API_LEVEL" in
+            30|34) ;;
+            *) echo 'Choose API 30 or 34'; exit 2 ;;
+          esac
           test -c /dev/kvm
           # Limit device access to the current user on this ephemeral VM.
           if [[ ! -w /dev/kvm ]]; then
             sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           fi
-          image='system-images;android-30;default;x86_64'
+          image="system-images;android-${API_LEVEL};default;x86_64"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           sdkmanager --install "emulator" "$image" </dev/null
@@ -59,20 +72,22 @@ jobs:
           adb -s "$serial" shell log -t DroidDossier "capture complete"
           adb -s "$serial" logcat -d -v tag -s DroidDossier:I > capture/test.log
           grep -q 'capture complete' capture/test.log
-          printf '%s\n' 'Boot a fresh Android 30 AOSP x86_64 emulator and capture the first screen after boot.' > capture/replay.md
+          printf '%s\n' "Boot a fresh API $API_LEVEL AOSP x86_64 emulator and capture the first screen after boot." > capture/replay.md
           python3 mobile_bug_pack.py --media capture/screen.png --log capture/test.log \
             --device "$(cat capture/device.txt)" --test BootSmoke \
             --replay capture/replay.md --output smoke.zip
           python3 - <<'PY'
           import json
+          import os
           from pathlib import Path
           from zipfile import ZipFile
 
+          api = os.environ["API_LEVEL"]
           with ZipFile("smoke.zip") as bundle:
               assert bundle.testzip() is None
               assert bundle.namelist() == ["metadata.json", "media/failure.png", "logs/1.log", "replay.md"]
-              assert json.loads(bundle.read("metadata.json")) == {"device": "Emulator API 30", "test": "BootSmoke"}
+              assert json.loads(bundle.read("metadata.json")) == {"device": f"Emulator API {api}", "test": "BootSmoke"}
               for member, name in [("media/failure.png", "screen.png"), ("logs/1.log", "test.log"), ("replay.md", "replay.md")]:
                   assert bundle.read(member) == (Path("capture") / name).read_bytes()
-              print("API 30 verified, marker found, PNG bytes:", len(bundle.read("media/failure.png")))
+              print(f"API {api} verified, marker found, PNG bytes:", len(bundle.read("media/failure.png")))
           PY
