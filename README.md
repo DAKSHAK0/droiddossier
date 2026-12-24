@@ -50,7 +50,7 @@ python3 mobile_bug_pack.py --media capture/screen.png --log capture/test.log \
 python3 -m zipfile -t checkout.zip
 ```
 
-The capture directory is intentionally excluded from Git. The helper checks PNG framing, image data presence and chunk checksums. It does not decode pixels. Always inspect the image.
+The helper publishes `capture/` only after both files are written. A hard kill can leave sensitive files in `.capture-stage-*/`. After the process stops, move any leftover staging directories outside the repository. Git ignores both paths. The helper checks PNG framing, image data presence and chunk checksums. It does not decode pixels. Always inspect the image.
 
 ## Boundaries
 

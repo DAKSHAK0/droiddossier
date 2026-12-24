@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import zlib
 
 
@@ -44,6 +45,11 @@ def valid_png_chunks(image):
     return False
 
 
+def require_unused(folder):
+    if folder.exists() or folder.is_symlink():
+        raise ValueError("Move the existing capture path outside the repository before retrying.")
+
+
 def capture(serial):
     if not re.fullmatch(r"emulator-[0-9]+", serial):
         raise ValueError("Select a local emulator serial such as emulator-5554.")
@@ -51,8 +57,7 @@ def capture(serial):
         if os.environ.get(key):
             raise ValueError(f"Unset {key} to use the default local adb server.")
     folder = Path("capture")
-    if folder.exists():
-        raise ValueError("Move the existing capture directory before retrying.")
+    require_unused(folder)
 
     rows = [line.split() for line in adb("Emulator discovery", "devices").splitlines()]
     states = [row[1] for row in rows if len(row) >= 2 and row[0] == serial.encode()]
@@ -75,9 +80,14 @@ def capture(serial):
     if not valid_png_chunks(image):
         raise ValueError("Invalid or incomplete PNG. Retry capture on the unlocked emulator.")
 
-    folder.mkdir(mode=0o700)
-    (folder / "screen.png").write_bytes(image)
-    (folder / "device.txt").write_bytes(b"Emulator API " + api + b"\n")
+    # Keep partial files private and on the same filesystem for atomic publication.
+    with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".capture-stage-") as temp:
+        ready = Path(temp) / "ready"
+        ready.mkdir(mode=0o700)
+        (ready / "screen.png").write_bytes(image)
+        (ready / "device.txt").write_bytes(b"Emulator API " + api + b"\n")
+        require_unused(folder)
+        ready.rename(folder)
     print("Review capture/screen.png and capture/device.txt before packing.")
 
 

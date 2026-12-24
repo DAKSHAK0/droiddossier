@@ -43,6 +43,35 @@ esac
         self.assertEqual((self.folder / "device.txt").read_bytes(), b"Emulator API 35\n")
         self.assertIn("Move the existing", self.cli().stderr)
 
+    def test_interrupted_metadata_write(self):
+        # Inject the failure in the child after the real CLI has run fake adb.
+        (self.cwd / "sitecustomize.py").write_text("""
+import os
+from pathlib import Path
+
+write = Path.write_bytes
+def interrupt(path, data):
+    if path.name != "device.txt":
+        return write(path, data)
+    write(path, data[:-2])
+    if os.environ["FAULT"] == "kill":
+        os._exit(99)
+    raise OSError("simulated full disk")
+Path.write_bytes = interrupt
+""")
+        failed = self.cli(PYTHONPATH=str(self.cwd), FAULT="disk")
+        self.assertEqual(failed.returncode, 2)
+        self.assertIn("simulated full disk", failed.stderr)
+        self.assertFalse(self.folder.exists())
+        self.assertEqual(list(self.cwd.glob(".capture-stage-*")), [])
+
+        killed = self.cli(PYTHONPATH=str(self.cwd), FAULT="kill")
+        self.assertEqual(killed.returncode, 99)
+        self.assertFalse(self.folder.exists())
+        retry = self.cli()
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertEqual((self.folder / "device.txt").read_bytes(), b"Emulator API 35\n")
+
     def test_preflight_stops_before_screenshot(self):
         for args, hint in [
             (dict(serial="physical"), "local emulator"),
