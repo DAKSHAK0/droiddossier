@@ -33,9 +33,9 @@ class VerifyTests(unittest.TestCase):
             for name, data in entries:
                 archive.writestr(name, data)
 
-    def check(self, status=2):
+    def check(self, status=2, command="verify"):
         before = self.bundle.stat()
-        result = subprocess.run([sys.executable, CLI, "verify", self.bundle.name],
+        result = subprocess.run([sys.executable, CLI, command, self.bundle],
                                 cwd=self.cwd, capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, status, result)
         self.assertNotIn("Traceback", result.stderr)
@@ -45,6 +45,51 @@ class VerifyTests(unittest.TestCase):
             self.assertFalse(result.stdout)
             self.assertIn("error:", result.stderr)
         return result
+
+    def test_report_inventory_and_privacy(self):
+        self.bundle = self.cwd / "PRIVATE sender.zip"
+        entries = [
+            ("metadata.json", b'{"device":"PRIVATE phone","test":"PRIVATE test"}'),
+            ("media/failure.mp4", b"PRIVATE recording"),
+            ("logs/1.log", b"PRIVATE first"),
+            ("logs/2.log", b"PRIVATE second log"),
+            ("replay.md", b"PRIVATE replay"),
+        ]
+        self.build(entries)
+        original = self.bundle.read_bytes()
+        result = self.check(0, "report")
+        self.assertEqual(self.bundle.read_bytes(), original)
+        self.assertEqual(result.stderr, "")
+        self.assertNotIn("PRIVATE", result.stdout)
+        self.assertNotIn(str(self.cwd), result.stdout)
+        self.assertIn(f"5 entries, {len(original)} ZIP bytes", result.stdout)
+        self.assertIn("Log files: 2 (31 bytes)", result.stdout)
+        self.assertIn("CRC checks passed", result.stdout)
+        self.assertIn("Sender identity and device origin are unverified", result.stdout)
+        self.assertIn("not decoded", result.stdout)
+        self.assertIn("sensitive data", result.stdout)
+        rows = [line.split() for line in result.stdout.splitlines()
+                if line.startswith("  ") and line.endswith(" bytes")]
+        self.assertEqual(rows, [[name, str(len(data)), "bytes"] for name, data in entries])
+
+        # Damage the last log only. No inventory should appear before all CRCs pass.
+        damaged = original.replace(b"PRIVATE second log", b"PRIVATE SECOND LOG")
+        self.bundle.write_bytes(damaged)
+        failure = self.check(2, "report")
+        self.assertEqual(self.bundle.read_bytes(), damaged)
+        self.assertIn("CRC", failure.stderr)
+        self.assertNotIn("PRIVATE", failure.stderr)
+
+    def test_report_rejects_unsupported_bundle_without_echoing_values(self):
+        self.bundle = self.cwd / "PRIVATE path.zip"
+        self.build(self.files + [("../PRIVATE extra", b"PRIVATE contents")])
+        failure = self.check(2, "report")
+        self.assertNotIn("PRIVATE", failure.stderr)
+        self.assertIn("No inventory shown", failure.stderr)
+        bad_args = subprocess.run([sys.executable, CLI, "report", self.bundle, "PRIVATE"],
+                                  text=True, capture_output=True, timeout=10)
+        self.assertEqual(bad_args.returncode, 2)
+        self.assertNotIn("PRIVATE", bad_args.stderr + bad_args.stdout)
 
     def test_packer_round_trip(self):
         for suffix in (".png", ".mp4"):

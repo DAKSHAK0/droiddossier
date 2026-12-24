@@ -46,6 +46,18 @@ Packing and verification share the same limits. Include 1–253 numbered logs an
 
 Verification cannot establish who created a bundle, whether a test ran on a device, or whether media and logs are safe to open.
 
+## Read a bundle report
+
+After the quickstart, run this command to inspect the finished ZIP offline.
+
+```sh
+python3 mobile_bug_pack.py report failure.zip
+```
+
+The report runs the same checks as `verify` and lists the four sample entries, their sizes, the total ZIP size and the number and combined size of logs. It reads files inside the ZIP to check CRCs without extracting them. The report omits the ZIP path, device and test values, file contents and log text.
+
+Read the warnings before sharing. A passing report cannot authenticate the sender, prove device origin, decode media or detect secrets. If verification fails, the command exits 2 and prints an error to stderr without a partial inventory.
+
 ## Use your own failure
 
 Replace the sample paths and labels. Use one PNG, JPEG, MP4 or WebM and repeat `--log` for additional logs, numbered in argument order. Write the replay file in UTF-8 with build, starting state, actions, timing and expected versus observed results. Use a new ZIP name in an existing directory. Invalid inputs and existing destinations exit with code 2.

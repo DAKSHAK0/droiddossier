@@ -33,7 +33,7 @@ def check_directory(source):
         raise ValueError("expected a single standard ZIP without a comment")
     if not 4 <= total <= MAX_ENTRIES or length > MAX_DIRECTORY:
         raise ValueError("expected 4 to 256 entries and at most 64 KiB of directory data")
-    return total, offset
+    return total, offset, size
 
 
 def check_headers(source, items, directory):
@@ -72,12 +72,12 @@ def metadata_object(pairs):
     return fields
 
 
-def check_bundle(path):
-    """Validate the complete ZIP before publication or on receipt."""
+def inspect_bundle(path):
+    """Return only validated entry names and sizes after all integrity checks."""
     if not path.is_file():
         raise ValueError("expected a regular ZIP file")
     with path.open("rb") as source:
-        count, directory = check_directory(source)
+        count, directory, archive_size = check_directory(source)
         with zipfile.ZipFile(source) as archive:
             items = archive.infolist()
             if len(items) != count:
@@ -110,7 +110,31 @@ def check_bundle(path):
                 with archive.open(item) as member:
                     while member.read(64 * 1024):
                         pass
-    return count
+    return archive_size, {item.orig_filename: item.file_size for item in items}
+
+
+def check_bundle(path):
+    """Validate the complete ZIP before publication or on receipt."""
+    _, entries = inspect_bundle(path)
+    return len(entries)
+
+
+def report(path):
+    """Verify a bundle offline and summarize its entries without displaying contents."""
+    size, entries = inspect_bundle(path)
+    logs = [n for name, n in entries.items() if name.startswith("logs/")]
+    print("DroidDossier bundle report")
+    print(f"{len(entries)} entries, {size} ZIP bytes")
+    print(f"Log files: {len(logs)} ({sum(logs)} bytes)")
+    print("Bundle format and CRC checks passed.")
+    print()
+    for name, length in entries.items():
+        print(f"  {name:<24} {length:>10} bytes")
+    print()
+    print("Warnings")
+    print("  Sender identity and device origin are unverified.")
+    print("  Media type comes from the extension. Media was not decoded.")
+    print("  Files may contain sensitive data. Review locally before sharing.")
 
 
 def verify(path):
@@ -195,16 +219,33 @@ class PreviewParser(argparse.ArgumentParser):
         super().error("invalid preview arguments, use --dry-run instead of --output (see --help)")
 
 
+class ReportParser(argparse.ArgumentParser):
+    def error(self, message):
+        super().error("expected one ZIP path (see --help)")
+
+
 def main():
-    if sys.argv[1:2] == ["verify"]:
-        parser = argparse.ArgumentParser(prog=f"{Path(sys.argv[0]).name} verify",
-                                         description=verify.__doc__)
+    if sys.argv[1:2] in (["verify"], ["report"]):
+        command = sys.argv[1]
+        action = report if command == "report" else verify
+        parser_class = ReportParser if command == "report" else argparse.ArgumentParser
+        parser = parser_class(prog=f"{Path(sys.argv[0]).name} {command}",
+                              description=action.__doc__)
         parser.add_argument("bundle", type=Path)
         args = parser.parse_args(sys.argv[2:])
         try:
-            verify(args.bundle)
+            action(args.bundle)
         except (OSError, ValueError, RecursionError, EOFError, NotImplementedError,
                 struct.error, zipfile.BadZipFile) as exc:
+            if command == "report":
+                # Library errors may include a private path or untrusted member name.
+                if isinstance(exc, OSError):
+                    reason = "cannot read the ZIP file"
+                elif isinstance(exc, zipfile.BadZipFile):
+                    reason = "ZIP structure or CRC check failed"
+                else:
+                    reason = "invalid or unsupported bundle"
+                parser.exit(2, f"report error: {reason}. No inventory shown.\n")
             parser.error(str(exc) or "invalid ZIP")
         return
 
@@ -212,7 +253,8 @@ def main():
     parser_class = PreviewParser if preview else argparse.ArgumentParser
     parser = parser_class(
         allow_abbrev=False,
-        description=__doc__, epilog="To check a received ZIP, run %(prog)s verify BUNDLE.zip")
+        description=__doc__, epilog="Use %(prog)s verify BUNDLE.zip for a short check "
+        "or %(prog)s report BUNDLE.zip for an inventory and warnings.")
     parser.add_argument("--media", required=True, type=Path, help="PNG, JPEG, MP4 or WebM")
     parser.add_argument("--log", required=True, type=Path, action="append",
                         help="test log (repeat for more)")
